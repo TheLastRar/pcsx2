@@ -43,6 +43,7 @@ public:
 	static constexpr Usage FeedbackTarget = Usage::RenderTarget | Usage::Feedback;
 	static constexpr Usage FeedbackDepth = Usage::DepthStencil | Usage::Feedback;
 	static constexpr Usage ShaderWriteTarget = Usage::RenderTarget | Usage::Feedback | Usage::ShaderWrite;
+	static constexpr Usage ShaderWriteDepth = Usage::DepthStencil | Usage::ShaderWrite;
 	static constexpr Usage ShaderWriteTexture = Usage::Texture | Usage::ShaderWrite;
 
 	enum class Format : u8

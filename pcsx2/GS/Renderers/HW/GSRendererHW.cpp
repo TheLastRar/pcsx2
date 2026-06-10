@@ -7999,12 +7999,22 @@ void GSRendererHW::ConvertTextureTypeROVSingle(GSTextureCache::Target* tgt, bool
 
 	GSTexture* old_tex = depth ? m_conf.ds : m_conf.rt;
 
-	const GSTexture::Usage usage = shader_write ? GSTexture::ShaderWriteTarget : GSTexture::FeedbackTarget;
-	if (GSTexture* new_tex = depth ?
-		(shader_write ?
-			g_gs_device->FetchSurface(usage, old_tex->GetSize(), 1, GSTexture::Format::DepthColor, false, true) :
-			g_gs_device->CreateDepthStencil(old_tex->GetSize(), false, true)) :
-			g_gs_device->FetchSurface(usage, old_tex->GetSize(), 1, GSTexture::Format::Color, false, true))
+	GSTexture* new_tex;
+	if (depth)
+	{
+		new_tex = shader_write ?
+		              (g_gs_device->Features().rov_depth ?
+							  g_gs_device->FetchSurface(GSTexture::ShaderWriteDepth, old_tex->GetSize(), 1, GSTexture::Format::DepthStencil, false, true) :
+							  g_gs_device->FetchSurface(GSTexture::ShaderWriteTarget, old_tex->GetSize(), 1, GSTexture::Format::DepthColor, false, true)) :
+		              g_gs_device->CreateDepthStencil(old_tex->GetSize(), false, true);
+	}
+	else
+	{
+		const GSTexture::Usage usage = shader_write ? GSTexture::ShaderWriteTarget : GSTexture::FeedbackTarget;
+		new_tex = g_gs_device->FetchSurface(usage, old_tex->GetSize(), 1, GSTexture::Format::Color, false, true);
+	}
+
+	if (new_tex)
 	{
 		switch (old_tex->GetState())
 		{
