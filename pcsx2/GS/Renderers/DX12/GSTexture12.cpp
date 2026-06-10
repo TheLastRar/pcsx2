@@ -350,6 +350,11 @@ std::unique_ptr<GSTexture12> GSTexture12::Create(Usage usage, Format format, int
 	{
 		if (IsRenderTarget(usage))
 			dev->GetRTVHeapManager().Free(&write_descriptor);
+		if (IsDepthStencil(usage))
+		{
+			dev->GetDSVHeapManager().Free(&ro_dsv_descriptor);
+			dev->GetDSVHeapManager().Free(&write_descriptor);
+		}
 		dev->GetDescriptorHeapManager().Free(&srv_descriptor);
 		return {};
 	}

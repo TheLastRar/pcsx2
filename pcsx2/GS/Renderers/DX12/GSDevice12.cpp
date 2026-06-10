@@ -1625,13 +1625,28 @@ bool GSDevice12::CheckFeatures(const u32& vendor_id)
 		if (GSTexture::IsShaderWriteFormat(static_cast<GSTexture::Format>(fmt)))
 		{
 			DXGI_FORMAT dxgi_fmt;
-			LookupNativeFormat(static_cast<GSTexture::Format>(fmt), &dxgi_fmt, nullptr, nullptr, nullptr, nullptr);
+			LookupNativeFormat(static_cast<GSTexture::Format>(fmt), nullptr, nullptr, nullptr, nullptr, &dxgi_fmt);
 			m_features.rov &= IsTextureFormatUAVCapable(dxgi_fmt);
 		}
 	}
 	Console.WriteLnFmt("D3D12: Rasterizer Ordered Views: {}", m_features.rov ? "Supported" : "Not Supported");
 
 	Console.WriteLnFmt("D3D12: Tight Alignment: {}", m_allocator->IsTightAlignmentSupported() ? "Supported" : "Not Supported");
+
+	D3D12_FEATURE_DATA_UAV_OF_DEPTH_STENCIL device_uav_of_depth{};
+	CheckFeatureSupport(D3D12_FEATURE_UAV_OF_DEPTH_STENCIL, &device_uav_of_depth, sizeof(D3D12_FEATURE_DATA_UAV_OF_DEPTH_STENCIL));
+	if (SUCCEEDED(hr) && device_uav_of_depth.UAVOfDepthStencilSupported)
+	{
+		Console.WriteLnFmt("D3D12: UAV of Depth: Supported as {}", device_uav_of_depth.D32S8Interleaved ? "interleaved" : "planer");
+		m_features.rov_depth = true;
+		m_depth_uav_Interleaved = device_uav_of_depth.D32S8Interleaved;
+	}
+	else
+	{
+		Console.WriteLnFmt("D3D12: UAV of Depth: Not supported");
+		m_features.rov_depth = false;
+	}
+
 	return true;
 }
 
@@ -1724,7 +1739,12 @@ void GSDevice12::LookupNativeFormat(GSTexture::Format format, DXGI_FORMAT* d3d_f
 	if (dsv_format)
 		*dsv_format = mapping[3];
 	if (uav_format)
-		*uav_format = mapping[4];
+	{
+		if (format == GSTexture::Format::DepthStencil && m_features.rov_depth)
+			*uav_format = m_depth_uav_Interleaved ? DXGI_FORMAT_R32G32_UINT : DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS;
+		else
+			*uav_format = mapping[4];
+	}
 }
 
 GSTexture* GSDevice12::CreateSurface(GSTexture::Usage usage, int width, int height, int levels, GSTexture::Format format)
@@ -3361,6 +3381,7 @@ const ID3DBlob* GSDevice12::GetTFXPixelShader(const GSHWDrawConfig::PSSelector& 
 	sm.AddMacro("PS_ANISOTROPIC_FILTERING", sel.sw_aniso);
 	sm.AddMacro("PS_ROV_COLOR", sel.rov_color);
 	sm.AddMacro("PS_ROV_DEPTH", static_cast<u32>(sel.rov_depth));
+	sm.AddMacro("PS_ROV_DEPTH_INTERLEAVED", static_cast<u32>(m_depth_uav_Interleaved));
 
 	ComPtr<ID3DBlob> ps(m_shader_cache.GetPixelShader(m_tfx_source, sm.GetPtr(), "ps_main"));
 	it = m_tfx_pixel_shaders.emplace(sel, std::move(ps)).first;

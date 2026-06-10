@@ -22,8 +22,8 @@ GSTexture::~GSTexture()
 
 bool GSTexture::ValidateUsageAndFormat(Usage usage, Format format)
 {
-	if (IsDepthStencil(usage) && (usage & (Usage::ShaderWrite | Usage::RenderTarget)))
-		return false; // DS is not compatible with Write or RT
+	if (IsDepthStencil(usage) && (usage & Usage::RenderTarget))
+		return false; // DS is not compatible with RT
 	if (IsFeedback(usage) && !(usage & (Usage::DepthStencil | Usage::RenderTarget)))
 		return false; // Feedback requires RT or DS
 	if (usage == (Usage::ShaderWrite | Usage::RenderTarget))
@@ -39,6 +39,11 @@ bool GSTexture::ValidateUsageAndFormat(Usage usage, Format format)
 	if (!g_gs_device->Features().depth_feedback)
 	{
 		if (IsDepthStencil(usage) && IsFeedback(usage))
+			return false;
+	}
+	if (!g_gs_device->Features().rov_depth)
+	{
+		if (IsDepthStencil(usage) && IsShaderWrite(usage))
 			return false;
 	}
 	return true;
@@ -210,7 +215,7 @@ bool GSTexture::IsFeedbackFormat(Format format)
 
 bool GSTexture::IsShaderWriteFormat(Format format)
 {
-	return format == Format::Color || format == Format::DepthColor;
+	return format == Format::Color || format == Format::DepthColor || format == Format::DepthStencil;
 }
 
 void GSTexture::GenerateMipmapsIfNeeded()
