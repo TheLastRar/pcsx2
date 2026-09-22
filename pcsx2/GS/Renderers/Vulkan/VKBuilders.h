@@ -50,6 +50,9 @@ namespace Vulkan
 			VkPipelineStageFlags dst_stage, VkAccessFlags dst_access,
 			VkDependencyFlags dependency);
 
+		// A value of 1 uses self pass dependencies to handle feedback loops. A value of 2 uses explicit subpass dependencies to handle feedback loops.
+		void SetNumSubpasses(u32 num_subpasses);
+
 		void AddSubpassFlags(VkSubpassDescriptionFlags subpass_flags);
 
 		void Clear();
@@ -70,6 +73,8 @@ namespace Vulkan
 
 		std::array<VkAttachmentDescription, MAX_ATTACHMENTS> m_attachments{};
 		u32 m_num_attachments = 0;
+
+		u32 m_num_subpasses = 1;
 
 		VkSubpassDescriptionFlags m_subpass_flags = 0;
 

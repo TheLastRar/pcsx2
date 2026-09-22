@@ -231,6 +231,12 @@ void Vulkan::RenderPassBuilder::AddDepthStencilAttachment(
 	m_num_attachments++;
 }
 
+void Vulkan::RenderPassBuilder::SetNumSubpasses(u32 num_subpasses)
+{
+	pxAssert(num_subpasses > 0);
+	m_num_subpasses = num_subpasses;
+}
+
 void Vulkan::RenderPassBuilder::AddSubpassFlags(VkSubpassDescriptionFlags subpass_flags)
 {
 	m_subpass_flags |= subpass_flags;
@@ -250,13 +256,50 @@ VkRenderPass Vulkan::RenderPassBuilder::Create(VkDevice device)
 	VkRenderPassCreateInfo pass_info = {VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
 	pass_info.attachmentCount = m_num_attachments;
 	pass_info.pAttachments = m_attachments.data();
-	pass_info.subpassCount = 1u;
-	pass_info.pSubpasses = &subpass;
-	pass_info.dependencyCount = m_num_subpass_dependencies;
-	pass_info.pDependencies = m_subpass_dependency.data();
 
 	VkRenderPass pass;
-	const VkResult res = vkCreateRenderPass(device, &pass_info, nullptr, &pass);
+	VkResult res;
+
+	if (m_num_subpasses > 1)
+	{
+		pxAssert(m_num_subpass_dependencies > 0);
+
+		std::vector<VkSubpassDependency> subpass_dependency_all;
+		std::vector<VkSubpassDescription> subpasses;
+		subpass_dependency_all.reserve((m_num_subpasses - 1) * m_num_subpass_dependencies);
+		subpasses.reserve(m_num_subpasses);
+
+		for (uint i = 0; i < (m_num_subpasses - 1u); i++)
+		{
+			for (uint y = 0; y < m_num_subpass_dependencies; y++)
+			{
+				VkSubpassDependency subpass_dep = m_subpass_dependency[y];
+				subpass_dep.srcSubpass = i;
+				subpass_dep.dstSubpass = i + 1;
+				subpass_dependency_all.push_back(std::move(subpass_dep));
+			}
+		}
+
+		for (uint i = 0; i < m_num_subpasses; i++)
+			subpasses.push_back(subpass);
+
+		pass_info.subpassCount = m_num_subpasses;
+		pass_info.pSubpasses = subpasses.data();
+		pass_info.dependencyCount = static_cast<u32>(subpass_dependency_all.size());
+		pass_info.pDependencies = subpass_dependency_all.data();
+
+		res = vkCreateRenderPass(device, &pass_info, nullptr, &pass);
+	}
+	else
+	{
+		pass_info.subpassCount = 1u;
+		pass_info.pSubpasses = &subpass;
+		pass_info.dependencyCount = m_num_subpass_dependencies;
+		pass_info.pDependencies = m_subpass_dependency.data();
+
+		res = vkCreateRenderPass(device, &pass_info, nullptr, &pass);
+	}
+
 	if (res != VK_SUCCESS)
 	{
 		LOG_VULKAN_ERROR(res, "vkCreateRenderPass() failed: ");

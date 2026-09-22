@@ -1090,7 +1090,7 @@ VkRenderPass GSDeviceVK::GetRenderPass(
 	VkAttachmentLoadOp depth_as_color_load_op, VkAttachmentStoreOp depth_as_color_store_op,
 	VkAttachmentLoadOp depth_load_op, VkAttachmentStoreOp depth_store_op,
 	VkAttachmentLoadOp stencil_load_op, VkAttachmentStoreOp stencil_store_op,
-	bool color_feedback_loop, bool depth_feedback_loop)
+	bool color_feedback_loop, bool depth_feedback_loop, u32 num_subpasses)
 {
 	RenderPassCacheKey key = {};
 	key.color_format = color_format;
@@ -1106,6 +1106,7 @@ VkRenderPass GSDeviceVK::GetRenderPass(
 	key.stencil_store_op = stencil_store_op;
 	key.color_feedback_loop = color_feedback_loop;
 	key.depth_feedback_loop = depth_feedback_loop;
+	key.num_subpasses = num_subpasses;
 
 	auto it = m_render_pass_cache.find(key.key);
 	if (it != m_render_pass_cache.end())
@@ -1137,6 +1138,7 @@ VkRenderPass GSDeviceVK::GetRenderPassForRestarting(VkRenderPass pass)
 		if (fit != m_render_pass_cache.end())
 			return fit->second;
 
+		pxAssert(modified_key.num_subpasses == 1);
 		return CreateCachedRenderPass(modified_key);
 	}
 
@@ -1772,6 +1774,8 @@ VkRenderPass GSDeviceVK::CreateCachedRenderPass(RenderPassCacheKey key)
 		if (m_features.framebuffer_fetch_depth())
 			rpb.AddSubpassFlags(VK_SUBPASS_DESCRIPTION_RASTERIZATION_ORDER_ATTACHMENT_DEPTH_ACCESS_BIT_EXT);
 	}
+
+	rpb.SetNumSubpasses(key.num_subpasses);
 
 	if (key.color_format != VK_FORMAT_UNDEFINED)
 	{
@@ -3814,7 +3818,13 @@ void GSDeviceVK::VSSetIndexBuffer(const void* index, size_t count)
 void GSDeviceVK::OMSetRenderTargets(GSTexture* rt, GSTexture* ds, const GSVector4i& scissor,
 	const GSVector2i& viewport_size)
 {
-	OMSetRenderTargets(FramebufferInfo(rt, ds), scissor, viewport_size);
+	OMSetRenderTargets(FramebufferInfo(rt, ds, 1), scissor, viewport_size);
+}
+
+void GSDeviceVK::OMSetRenderTargets(GSTexture* rt, GSTexture* ds, u32 num_subpasses, const GSVector4i& scissor,
+	const GSVector2i& viewport_size)
+{
+	OMSetRenderTargets(FramebufferInfo(rt, ds, num_subpasses), scissor, viewport_size);
 }
 
 void GSDeviceVK::OMSetRenderTargets(FramebufferInfo fb, const GSVector4i& scissor,
@@ -5281,6 +5291,32 @@ VkPipeline GSDeviceVK::CreateTFXPipeline(const PipelineSelector& p)
 		// DATE image prepass
 		gpb.SetRenderPass(m_primid_image_setup_render_passes[p.ds][0], 0);
 	}
+	else if (p.num_subpasses > 1)
+	{
+		const VkFormat invalid_format = LookupNativeFormat(GSTexture::Format::Invalid);
+		const VkFormat rt_format = p.rt ? (p.ps.colclip_hw ? LookupNativeFormat(GSTexture::Format::ColorClip) :
+											 LookupNativeFormat(GSTexture::Format::Color)) :
+		                          invalid_format;
+		const VkFormat ds_as_rt_format = p.ds_as_rt ? LookupNativeFormat(GSTexture::Format::DepthColor) : invalid_format;
+		const VkFormat ds_format = p.ds ? LookupNativeFormat(GSTexture::Format::DepthStencil) : invalid_format;
+
+		const VkAttachmentLoadOp opc = (!p.dss.date || !m_features.stencil_buffer) ?
+		        VK_ATTACHMENT_LOAD_OP_DONT_CARE :
+		        VK_ATTACHMENT_LOAD_OP_LOAD;
+
+		gpb.SetRenderPass(
+			GetRenderPass(rt_format, ds_as_rt_format, ds_format,
+				p.rt ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+				p.rt ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE,
+				p.ds_as_rt ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+				p.ds_as_rt ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE,
+				p.ds ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+				p.ds ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE,
+				p.dss.date ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+				VK_ATTACHMENT_STORE_OP_DONT_CARE,
+				p.IsRTFeedbackLoop(), p.IsTestingAndSamplingDepth(), p.num_subpasses),
+			p.subpass_index);
+	}
 	else
 	{
 		gpb.SetRenderPass(
@@ -5532,7 +5568,7 @@ void GSDeviceVK::ExecuteCommandBufferAndRestartPresent(bool wait_for_completion,
 
 	GSTextureVK* swap_chain_texture = m_swap_chain->GetCurrentTexture();
 
-	const VkFramebuffer fb = swap_chain_texture->GetFramebuffer(false);
+	const VkFramebuffer fb = swap_chain_texture->GetFramebuffer(false, 1u);
 	pxAssert(fb);
 
 	VkRenderPassBeginInfo rp = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
@@ -5861,7 +5897,7 @@ bool GSDeviceVK::BeginPresentRenderPass(VkRenderPass rp, const GSVector4i& rect,
 	if (m_current_render_pass != VK_NULL_HANDLE)
 		EndRenderPass();
 
-	VkFramebuffer fb = swap_chain->GetFramebuffer(false);
+	VkFramebuffer fb = swap_chain->GetFramebuffer(false, 1);
 
 	if (fb == VK_NULL_HANDLE)
 		return false;
@@ -6307,13 +6343,14 @@ void GSDeviceVK::ExternalFeedbackBarrier(GSTextureVK* tex)
 	}
 
 	// Barrier without the BY_REGION flag
+	PipelineSelector pipe;
 	if (tex->IsDepthStencil())
 	{
-		FeedbackBarrier(nullptr, tex, false);
+		FeedbackBarrier(pipe, nullptr, tex, false);
 	}
 	else
 	{
-		FeedbackBarrier(tex, nullptr, false);
+		FeedbackBarrier(pipe, tex, nullptr, false);
 	}
 }
 
@@ -6637,7 +6674,11 @@ void GSDeviceVK::RenderHW(GSHWDrawConfig& config)
 	}
 
 	fb.feedback_loop_flags = pipe.feedback_loop_flags;
+	fb.num_subpasses = pipe.num_subpasses;
 	OMSetRenderTargets(fb, config.scissor, rtsize);
+
+	if (pipe.num_subpasses > 1)
+		EndRenderPass();
 
 	// Begin render pass if new target or out of the area.
 	if (!InRenderPass())
@@ -6645,9 +6686,37 @@ void GSDeviceVK::RenderHW(GSHWDrawConfig& config)
 		const VkAttachmentLoadOp rt_op = GetLoadOpForTexture(fb.rt);
 		const VkAttachmentLoadOp ds_as_rt_op = GetLoadOpForTexture(fb.ds_as_rt);
 		const VkAttachmentLoadOp ds_op = GetLoadOpForTexture(fb.ds);
-		const VkRenderPass rp = GetTFXRenderPass(pipe.rt, pipe.ds_as_rt, pipe.ds, pipe.ps.colclip_hw,
-			config.destination_alpha == GSHWDrawConfig::DestinationAlphaMode::Stencil, pipe.IsRTFeedbackLoop(),
-			pipe.IsTestingAndSamplingDepth(), rt_op, ds_as_rt_op, ds_op);
+
+		VkRenderPass rp;	
+		if (pipe.num_subpasses > 1)
+		{
+			const VkFormat invalid_format = LookupNativeFormat(GSTexture::Format::Invalid);
+			const VkFormat rt_format = fb.rt ? (pipe.ps.colclip_hw ? LookupNativeFormat(GSTexture::Format::ColorClip) :
+			                                             LookupNativeFormat(GSTexture::Format::Color)) :
+		                                   invalid_format;
+			const VkFormat ds_as_rt_format = fb.ds_as_rt ? LookupNativeFormat(GSTexture::Format::DepthColor) : invalid_format;
+			const VkFormat ds_format         = fb.ds ? LookupNativeFormat(GSTexture::Format::DepthStencil) : invalid_format;
+
+			rp = GetRenderPass(rt_format, ds_as_rt_format, ds_format,
+				rt_op,
+				fb.rt ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE,
+				ds_as_rt_op,
+				fb.ds_as_rt ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE,
+				ds_op,
+				fb.ds ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE,
+				config.destination_alpha == GSHWDrawConfig::DestinationAlphaMode::Stencil 
+					? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+				config.destination_alpha == GSHWDrawConfig::DestinationAlphaMode::Stencil 
+					? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE,
+				pipe.IsRTFeedbackLoop(), pipe.IsTestingAndSamplingDepth(), pipe.num_subpasses);
+		}
+		else
+		{
+			rp = GetTFXRenderPass(pipe.rt, pipe.ds_as_rt, pipe.ds, pipe.ps.colclip_hw,
+				config.destination_alpha == GSHWDrawConfig::DestinationAlphaMode::Stencil, pipe.IsRTFeedbackLoop(),
+				pipe.IsTestingAndSamplingDepth(), rt_op, ds_as_rt_op, ds_op);
+		}
+
 		const bool is_clearing_rt = rt_op == VK_ATTACHMENT_LOAD_OP_CLEAR ||
 		                            ds_as_rt_op == VK_ATTACHMENT_LOAD_OP_CLEAR ||
 		                            ds_op == VK_ATTACHMENT_LOAD_OP_CLEAR;
@@ -6706,7 +6775,7 @@ void GSDeviceVK::RenderHW(GSHWDrawConfig& config)
 
 	// now we can do the actual draw
 	if (BindDrawPipeline(pipe))
-		SendHWDraw(config, pipe.IsRTFeedbackLoop() ? fb.rt : nullptr,
+		SendHWDraw(config, pipe, pipe.IsRTFeedbackLoop() ? fb.rt : nullptr,
 			pipe.IsDepthFeedbackLoop() ? depth_for_barrier : nullptr,
 			config.require_one_barrier, config.require_full_barrier);
 
@@ -6743,11 +6812,14 @@ void GSDeviceVK::RenderHW(GSHWDrawConfig& config)
 		pipe.bs = config.blend;
 		if (BindDrawPipeline(pipe))
 		{
-			SendHWDraw(config, pipe.IsRTFeedbackLoop() ? fb.rt : nullptr,
+			SendHWDraw(config, pipe, pipe.IsRTFeedbackLoop() ? fb.rt : nullptr,
 				pipe.IsDepthFeedbackLoop() ? depth_for_barrier : nullptr,
 				config.alpha_second_pass.require_one_barrier, config.alpha_second_pass.require_full_barrier);
 		}
 	}
+
+	//if (pipe.num_subpasses > 1)
+	//	EndRenderPass();
 
 	if (draw_rt_clone)
 		Recycle(draw_rt_clone);
@@ -6821,6 +6893,7 @@ void GSDeviceVK::UpdateHWPipelineSelector(GSHWDrawConfig& config, PipelineSelect
 	pipe.ds_as_rt = m_ds_as_rt != nullptr && config.ps.IsFeedbackLoopDepth() && !config.ps.HasDepthROV();
 	pipe.ds = config.ds != nullptr && !config.ps.HasDepthROV();
 	FeedbackLoopFlags flags = FeedbackLoopFlags::None;
+	pipe.num_subpasses = 1u;
 	if (m_features.texture_barrier)
 	{
 		if (config.IsFeedbackLoopRT(config.ps))
@@ -6828,6 +6901,16 @@ void GSDeviceVK::UpdateHWPipelineSelector(GSHWDrawConfig& config, PipelineSelect
 
 		if (config.IsFeedbackLoopDepth(config.ps))
 			flags |= FeedbackLoopFlags::ReadAndWriteDepth;
+
+		if (config.require_full_barrier)
+			pipe.num_subpasses += (static_cast<u32>(config.drawlist->size()));
+		else if (config.require_one_barrier)
+			pipe.num_subpasses += 1u;
+
+		if (config.alpha_second_pass.require_full_barrier)
+			pipe.num_subpasses += (static_cast<u32>(config.drawlist->size()));
+		else if (config.alpha_second_pass.require_one_barrier)
+			pipe.num_subpasses += 1u;
 	}
 	if (pipe.ds && !(pipe.feedback_loop_flags & FeedbackLoopFlags::ReadAndWriteDepth) &&
 		config.tex && config.tex == config.ds)
@@ -6837,6 +6920,7 @@ void GSDeviceVK::UpdateHWPipelineSelector(GSHWDrawConfig& config, PipelineSelect
 		flags |= FeedbackLoopFlags::ReadOnlyDepth;
 	}
 	pipe.feedback_loop_flags = flags;
+	pipe.subpass_index = 0u;
 
 	// enable point size in the vertex shader if we're rendering points regardless of upscaling.
 	pipe.vs.point_size |= (config.topology == GSHWDrawConfig::Topology::Point);
@@ -6883,30 +6967,46 @@ VkAccessFlags2 GSDeviceVK::GetFeedbackLoopInputAccessFlags() const
 	return UseFeedbackLoopLayout() ? VK_ACCESS_2_SHADER_READ_BIT : VK_ACCESS_2_INPUT_ATTACHMENT_READ_BIT;
 }
 
-void GSDeviceVK::FeedbackBarrier(GSTextureVK* rt, GSTextureVK* ds, bool by_region)
+void GSDeviceVK::FeedbackBarrier(PipelineSelector& pipe, GSTextureVK* rt, GSTextureVK* ds, bool by_region)
 {
-	VkImageMemoryBarrier2 barrier_template = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
-	barrier_template.dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
-	barrier_template.dstAccessMask = GetFeedbackLoopInputAccessFlags();
-	barrier_template.oldLayout = GetFeedbackLoopLayout();
-	barrier_template.newLayout = GetFeedbackLoopLayout();
-	barrier_template.subresourceRange.levelCount = 1;
-	barrier_template.subresourceRange.layerCount = 1;
-
-	std::array<VkImageMemoryBarrier2, 2> barriers;
-	u32 num_barriers = 0;
-
-	if (rt)
+	if (!by_region || pipe.num_subpasses == 1)
 	{
-		VkImageMemoryBarrier2& barrier = barriers[num_barriers++] = barrier_template;
-		barrier.srcStageMask = s_color_feedback_src_stage;
-		barrier.srcAccessMask = s_color_feedback_src_access;
-		barrier.image = rt->GetImage();
-		barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-	}
+		VkImageMemoryBarrier2 barrier_template = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+		barrier_template.dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+		barrier_template.dstAccessMask = GetFeedbackLoopInputAccessFlags();
+		barrier_template.oldLayout = GetFeedbackLoopLayout();
+		barrier_template.newLayout = GetFeedbackLoopLayout();
+		barrier_template.subresourceRange.levelCount = 1;
+		barrier_template.subresourceRange.layerCount = 1;
 
-	if (ds)
-	{
+		std::array<VkImageMemoryBarrier2, 2> barriers;
+		u32 num_barriers = 0;
+
+		if (rt)
+		{
+			VkImageMemoryBarrier2& barrier = barriers[num_barriers++] = barrier_template;
+			barrier.srcStageMask = s_color_feedback_src_stage;
+			barrier.srcAccessMask = s_color_feedback_src_access;
+			barrier.image = rt->GetImage();
+			barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+		}
+
+		if (ds)
+		{
+			VkImageMemoryBarrier2& barrier = barriers[num_barriers++] = barrier_template;
+			barrier.srcStageMask = s_depth_feedback_src_stage;
+			barrier.srcAccessMask = s_depth_feedback_src_access;
+			barrier.image = ds->GetImage();
+			barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
+		}
+
+		VkDependencyInfo dependency = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+		dependency.dependencyFlags = GetFeedbackBarrierDependencyFlags(by_region);
+		dependency.imageMemoryBarrierCount = num_barriers;
+		dependency.pImageMemoryBarriers = barriers.data();
+
+		vkCmdPipelineBarrier2KHR(GetCurrentCommandBuffer(), &dependency);
+
 		VkImageMemoryBarrier2& barrier = barriers[num_barriers++] = barrier_template;
 		barrier.image = ds->GetImage();
 		if (ds->IsDepthStencil())
@@ -6922,16 +7022,15 @@ void GSDeviceVK::FeedbackBarrier(GSTextureVK* rt, GSTextureVK* ds, bool by_regio
 			barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
 		}
 	}
-
-	VkDependencyInfo dependency = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
-	dependency.dependencyFlags = GetFeedbackBarrierDependencyFlags(by_region);
-	dependency.imageMemoryBarrierCount = num_barriers;
-	dependency.pImageMemoryBarriers = barriers.data();
-
-	vkCmdPipelineBarrier2KHR(GetCurrentCommandBuffer(), &dependency);
+	else
+	{
+		vkCmdNextSubpass(GetCurrentCommandBuffer(), VK_SUBPASS_CONTENTS_INLINE);
+		pipe.subpass_index++;
+		BindDrawPipeline(pipe);
+	}
 }
 
-void GSDeviceVK::SendHWDraw(const GSHWDrawConfig& config, GSTextureVK* draw_rt, GSTextureVK* draw_ds,
+void GSDeviceVK::SendHWDraw(const GSHWDrawConfig& config, PipelineSelector& pipe, GSTextureVK* draw_rt, GSTextureVK* draw_ds,
 	bool one_barrier, bool full_barrier)
 {
 	if (!m_features.texture_barrier) [[unlikely]]
@@ -6958,7 +7057,7 @@ void GSDeviceVK::SendHWDraw(const GSHWDrawConfig& config, GSTextureVK* draw_rt, 
 
 		for (u32 n = 0, p = 0; n < draw_list_size; n++)
 		{
-			FeedbackBarrier(draw_rt, draw_ds, true);
+			FeedbackBarrier(pipe, draw_rt, draw_ds, true);
 
 			const u32 count = config.drawlist->at(n) * indices_per_prim;
 			Draw(config, p, count);
@@ -6971,7 +7070,7 @@ void GSDeviceVK::SendHWDraw(const GSHWDrawConfig& config, GSTextureVK* draw_rt, 
 	if (one_barrier)
 	{
 		g_perfmon.Put(GSPerfMon::Barriers, n_barriers);
-		FeedbackBarrier(draw_rt, draw_ds, true);
+		FeedbackBarrier(pipe, draw_rt, draw_ds, true);
 	}
 
 	Draw(config);
