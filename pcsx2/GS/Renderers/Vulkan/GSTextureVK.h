@@ -66,20 +66,22 @@ public:
 		GSTextureVK* ds_as_rt;
 		GSTextureVK* ds;
 		FeedbackLoopFlagsVK feedback_loop_flags;
+		u32 num_subpasses;
 		VkFramebuffer framebuffer;
 
 		FramebufferInfo(GSTexture* rt, GSTexture* ds_as_rt, GSTexture* ds,
-			bool rt_feedback = false, bool depth_feedback = false)
+			bool rt_feedback = false, bool depth_feedback = false, u32 num_subpasses = 1)
 			: rt(static_cast<GSTextureVK*>(rt))
 			, ds_as_rt(static_cast<GSTextureVK*>(ds_as_rt))
 			, ds(static_cast<GSTextureVK*>(ds))
 			, feedback_loop_flags(FeedbackLoopFlagsVK::None)
+			, num_subpasses(num_subpasses)
 			, framebuffer(VK_NULL_HANDLE)
 		{
 		}
 
-		FramebufferInfo(GSTexture* rt, GSTexture* ds, bool rt_feedback = false, bool depth_feedback = false)
-			: FramebufferInfo(rt, nullptr, ds, rt_feedback, depth_feedback)
+		FramebufferInfo(GSTexture* rt, GSTexture* ds, bool rt_feedback = false, bool depth_feedback = false, u32 num_subpasses = 1)
+			: FramebufferInfo(rt, nullptr, ds, rt_feedback, depth_feedback, num_subpasses)
 		{
 		}
 
@@ -96,7 +98,8 @@ public:
 			return rt == other.rt &&
 				ds_as_rt == other.ds_as_rt &&
 				ds == other.ds &&
-				feedback_loop_flags == other.feedback_loop_flags;
+				feedback_loop_flags == other.feedback_loop_flags &&
+				num_subpasses == other.num_subpasses;
 		}
 
 		u32 NumAttachments() const
@@ -198,7 +201,7 @@ public:
 	static VkFramebuffer CreateNullFramebuffer(u32 w, u32 h);
 
 	/// Framebuffers are lazily allocated.
-	VkFramebuffer GetFramebuffer(bool feedback_loop);
+	VkFramebuffer GetFramebuffer(bool feedback_loop, u32 num_subpasses);
 
 	void GetLinkedFramebuffer(FramebufferInfo& info);
 

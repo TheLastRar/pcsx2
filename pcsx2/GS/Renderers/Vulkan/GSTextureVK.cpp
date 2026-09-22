@@ -768,13 +768,14 @@ void GSTextureVK::TransitionSubresourcesToLayout(
 	}
 }
 
-VkFramebuffer GSTextureVK::GetFramebuffer(bool feedback_loop)
+VkFramebuffer GSTextureVK::GetFramebuffer(bool feedback_loop, u32 num_subpasses)
 {
 	pxAssert(IsRenderTarget() && !IsDepthColor());
 	FramebufferInfo fb = {};
 	fb.rt = this;
 	if (feedback_loop)
 		fb.feedback_loop_flags = FeedbackLoopFlagsVK::ReadAndWriteRT;
+	fb.num_subpasses = num_subpasses;
 	GetLinkedFramebuffer(fb);
 	return fb.framebuffer;
 }
@@ -802,7 +803,8 @@ void GSTextureVK::GetLinkedFramebuffer(FramebufferInfo& fb)
 		VK_ATTACHMENT_LOAD_OP_LOAD, VK_ATTACHMENT_STORE_OP_STORE,
 		VK_ATTACHMENT_LOAD_OP_LOAD, VK_ATTACHMENT_STORE_OP_STORE,
 		VK_ATTACHMENT_LOAD_OP_DONT_CARE, VK_ATTACHMENT_STORE_OP_DONT_CARE,
-		fb.IsRTFeedbackLoop(), fb.IsTestingAndSamplingDepth());
+		fb.IsRTFeedbackLoop(), fb.IsTestingAndSamplingDepth(),
+		fb.num_subpasses);
 
 	if (!rp)
 		return;
