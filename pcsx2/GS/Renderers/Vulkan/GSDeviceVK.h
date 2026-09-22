@@ -95,7 +95,8 @@ public:
 		VkAttachmentStoreOp depth_store_op = VK_ATTACHMENT_STORE_OP_STORE,
 		VkAttachmentLoadOp stencil_load_op = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
 		VkAttachmentStoreOp stencil_store_op = VK_ATTACHMENT_STORE_OP_DONT_CARE,
-		bool color_feedback_loop = false, bool depth_feedback_loop = false);
+		bool color_feedback_loop = false, bool depth_feedback_loop = false,
+		u32 num_subpasses = 1);
 
 	// Gets a non-clearing version of the specified render pass. Slow, don't call in hot path.
 	VkRenderPass GetRenderPassForRestarting(VkRenderPass pass);
@@ -185,6 +186,8 @@ private:
 			u64 stencil_store_op : 1;
 			u64 color_feedback_loop : 1;
 			u64 depth_feedback_loop : 1;
+
+			u64 num_subpasses : 16; //24
 		};
 
 		u64 key;
@@ -359,9 +362,12 @@ public:
 				u32 ds_as_rt : 1;
 				u32 ds : 1;
 				FeedbackLoopFlags feedback_loop_flags : 3;
+
+				u32 num_subpasses : 16;
+				u32 subpass_index : 16;
 			};
 
-			u32 key;
+			u64 key;
 		};
 
 		GSHWDrawConfig::BlendState bs;
@@ -645,6 +651,8 @@ public:
 
 	void OMSetRenderTargets(GSTexture* rt, GSTexture* ds, const GSVector4i& scissor,
 		const GSVector2i& viewport_size = {});
+	void OMSetRenderTargets(GSTexture* rt, GSTexture* ds, u32 num_subpasses, const GSVector4i& scissor, 
+		const GSVector2i& viewport_size = {});
 	void OMSetRenderTargets(FramebufferInfo info, const GSVector4i& scissor,
 		const GSVector2i& viewport_size = {});
 	void SetVSConstantBuffer(const GSHWDrawConfig::VSConstantBuffer& cb);
@@ -659,8 +667,8 @@ public:
 	VkImageLayout GetFeedbackLoopLayout() const;
 	VkDependencyFlags GetFeedbackBarrierDependencyFlags(bool by_region) const;
 	VkAccessFlags2 GetFeedbackLoopInputAccessFlags() const;
-	void FeedbackBarrier(GSTextureVK* rt, GSTextureVK* ds, bool by_region);
-	void SendHWDraw(const GSHWDrawConfig& config, GSTextureVK* draw_rt, GSTextureVK* draw_ds,
+	void FeedbackBarrier(PipelineSelector& pipe, GSTextureVK * rt, GSTextureVK* ds, bool by_region);
+	void SendHWDraw(const GSHWDrawConfig& config, PipelineSelector& pipe, GSTextureVK* draw_rt, GSTextureVK* draw_ds,
 		bool one_barrier, bool full_barrier);
 
 	//////////////////////////////////////////////////////////////////////////
