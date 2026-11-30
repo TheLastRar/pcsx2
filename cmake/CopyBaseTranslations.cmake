@@ -20,8 +20,8 @@ function(copy_base_translations target)
     # If qtbase_<lang>.qm exists, merge all qms for that language into a single qm.
     set(lang "${CMAKE_MATCH_1}")
     set(baseQmPath "${BASE_TRANSLATIONS_DIR}/qtbase_${lang}.qm")
+    set(outPath "translations/qt_${lang}.qm")
     if(EXISTS "${baseQmPath}")
-      set(outPath "translations/qt_${lang}.qm")
       set(srcQmFiles)
       file(GLOB langQmFiles "${BASE_TRANSLATIONS_DIR}/qt*${lang}.qm")
       foreach(qmFile IN LISTS langQmFiles)
@@ -35,14 +35,19 @@ function(copy_base_translations target)
         COMMAND Qt6::lconvert -verbose -of qm -o "${outPath}" ${srcQmFiles}
         DEPENDS ${srcQmFiles}
       )
-      set(path "${outPath}")
+    else()
+      add_custom_command(OUTPUT ${outPath}
+        COMMAND "${CMAKE_COMMAND}" -E copy "${path}" ${outPath}
+        DEPENDS ${path}
+      )
     endif()
+    set(path "${outPath}")
 
     target_sources(${target} PRIVATE ${path})
     if(APPLE)
       set_source_files_properties(${path} PROPERTIES MACOSX_PACKAGE_LOCATION Resources/translations)
     else()
-      install(FILES "$<TARGET_FILE_DIR:pcsx2-qt>/${path}" DESTINATION "${CMAKE_INSTALL_FULL_BINDIR}/translations")
+      install(FILES "$<TARGET_FILE_DIR:${target}>/${path}" DESTINATION "${CMAKE_INSTALL_FULL_BINDIR}/translations")
     endif()
   endforeach()
 endfunction()
