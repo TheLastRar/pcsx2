@@ -3,10 +3,10 @@ function(copy_base_translations target)
   get_filename_component(QT_BINARY_DIRECTORY "${LCONVERT_EXE}" DIRECTORY)
   set(BASE_TRANSLATIONS_DIR "${QT_BINARY_DIRECTORY}/../translations")
 
-  #if(NOT APPLE)
-  #  add_custom_command(TARGET ${target} POST_BUILD
-  #    COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:${target}>/translations")
-  #endif()
+  if(NOT APPLE)
+    add_custom_command(TARGET ${target} POST_BUILD
+      COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:${target}>/translations")
+  endif()
     
   file(GLOB qmFiles "${BASE_TRANSLATIONS_DIR}/qt_*.qm")
   foreach(path IN LISTS qmFiles)
