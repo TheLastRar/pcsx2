@@ -4,7 +4,7 @@ function(copy_base_translations target)
   set(BASE_TRANSLATIONS_DIR "${QT_BINARY_DIRECTORY}/../translations")
 
   if(NOT APPLE)
-    add_custom_command(TARGET ${target} POST_BUILD
+    add_custom_command(TARGET ${target} PRE_BUILD
       COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:${target}>/translations")
   endif()
     
