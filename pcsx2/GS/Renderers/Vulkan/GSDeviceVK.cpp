@@ -3016,6 +3016,9 @@ bool GSDeviceVK::CheckFeatures()
 	                 has_rov_storage_flags &&
 	                 !m_features.framebuffer_fetch;
 
+	m_features.broken_shader_depth = true; //(m_device_properties.driverVersion <= intel_broken_driver_version);
+	m_features.aa1 &= !m_features.broken_shader_depth;
+
 #ifdef _WIN32
 	if (m_device_properties.vendorID == INTEL_VENDOR_ID)
 	{
@@ -3024,7 +3027,7 @@ bool GSDeviceVK::CheckFeatures()
 		// writing. Until we have a better alternative, disable shader depth writing and AA1
 		// on these systems. Last known driver to be broken is 101.2145.
 		constexpr u32 intel_broken_driver_version = INTEL_DRIVER_MAKE_VERSION(101, 2145);
-		m_features.broken_shader_depth = (m_device_properties.driverVersion <= intel_broken_driver_version);
+		m_features.broken_shader_depth = true; //(m_device_properties.driverVersion <= intel_broken_driver_version);
 		m_features.aa1 &= !m_features.broken_shader_depth;
 		if (m_features.broken_shader_depth)
 		{
@@ -6885,6 +6888,16 @@ VkAccessFlags2 GSDeviceVK::GetFeedbackLoopInputAccessFlags() const
 
 void GSDeviceVK::FeedbackBarrier(GSTextureVK* rt, GSTextureVK* ds, bool by_region)
 {
+	// Testing
+	const VkRenderPass render_pass = m_current_render_pass;
+	const GSVector4i render_pass_area = m_current_render_pass_area;
+	const bool in_render_pass = InRenderPass();
+	if (in_render_pass && m_features.broken_shader_depth)
+	{
+		by_region = false;
+		EndRenderPass();
+	}
+
 	VkImageMemoryBarrier2 barrier_template = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
 	barrier_template.dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
 	barrier_template.dstAccessMask = GetFeedbackLoopInputAccessFlags();
@@ -6929,6 +6942,10 @@ void GSDeviceVK::FeedbackBarrier(GSTextureVK* rt, GSTextureVK* ds, bool by_regio
 	dependency.pImageMemoryBarriers = barriers.data();
 
 	vkCmdPipelineBarrier2KHR(GetCurrentCommandBuffer(), &dependency);
+
+	// Testing
+	if (in_render_pass && m_features.broken_shader_depth)
+		BeginRenderPass(GetRenderPassForRestarting(render_pass), render_pass_area);
 }
 
 void GSDeviceVK::SendHWDraw(const GSHWDrawConfig& config, GSTextureVK* draw_rt, GSTextureVK* draw_ds,
