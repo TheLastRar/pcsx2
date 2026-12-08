@@ -6639,6 +6639,9 @@ void GSDeviceVK::RenderHW(GSHWDrawConfig& config)
 	fb.feedback_loop_flags = pipe.feedback_loop_flags;
 	OMSetRenderTargets(fb, config.scissor, rtsize);
 
+	if (need_barrier && m_features.broken_shader_depth)
+		EndRenderPass();
+
 	// Begin render pass if new target or out of the area.
 	if (!InRenderPass())
 	{
